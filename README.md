@@ -8,6 +8,8 @@ total is a *totem*, and every player belongs to two of them. A totem falls at 0 
 Built for one phone or tablet lying in the middle of the table. It runs in Safari on iPhone and
 iPad and in Chrome on Android, installs to the home screen, and works offline.
 
+**Open it:** <https://ispyfrolic.github.io/totem-tracker/>
+
 ## What it does
 
 - **Table layout from the format's diagram.** Players sit on the screen edges and totems sit in
@@ -48,12 +50,9 @@ deployed copy.
 
 ## Deploy
 
-It is a static site, so any static host works. With GitHub Pages:
-
-1. Create a repository and push this folder to it.
-2. In the repository, go to Settings → Pages → Build and deployment and choose
-   **Deploy from a branch**, branch `main`, folder `/ (root)`.
-3. Open `https://<user>.github.io/<repo>/` on each device.
+It is a static site, so any static host works. This repository deploys with GitHub Pages
+(Settings → Pages → **Deploy from a branch**, branch `main`, folder `/ (root)`), so every push to
+`main` goes live at <https://ispyfrolic.github.io/totem-tracker/> within a minute or so.
 
 Netlify, Vercel or Cloudflare Pages also work: drag and drop the folder, or point them at the repo
 with no build command.
