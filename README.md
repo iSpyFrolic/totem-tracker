@@ -1,0 +1,80 @@
+# Totem Tracker
+
+A life tracker web app for **Totem**, the multiplayer Magic: The Gathering format by Adam Bielinski
+(rules: <https://abielinski.com/totem/>). In Totem, neighbours share their life: each shared life
+total is a *totem*, and every player belongs to two of them. A totem falls at 0 life, 10 poison or
+21 combat damage from one commander, and both of its players lose.
+
+Built for one phone or tablet lying in the middle of the table. It runs in Safari on iPhone and
+iPad and in Chrome on Android, installs to the home screen, and works offline.
+
+## What it does
+
+- **Table layout from the format's diagram.** Players sit on the screen edges and totems sit in
+  the corners between them. Each stone turns to face the two players who share it, and each seat tag
+  faces its player. There is also an upright layout for a single viewer.
+- **Fast life changes.** Tap the left half of a stone for −1 and the right half for +1. Hold for
+  steps of 10. A running delta shows the total, and rapid taps merge into one history entry.
+- **Attack helper.** Offers only the pairs the attacker may attack, records which defender took the
+  damage (for triggers), and handles commander damage, infect and lifelink.
+- **Life and damage helper.** Covers damage, gain, pay, set and poison. It applies the Totem rule
+  that you can never put the change on the totem you share with the source's controller.
+  Multi-target effects (each player, each opponent) and set-life effects such as Magister Sphinx
+  (measure on one totem, apply to the other) are covered.
+- **Rules applied automatically.** A totem that reaches 0 life, 10 poison or 21 from one commander
+  takes both players out. Simultaneous falls can end in a draw. A player who loses another way
+  (decking, conceding) leaves their totems in play, each held by one player. The last player
+  standing wins.
+- **Per-player tracking.** Commander tax (partners included), monarch, initiative, turn and round
+  tracker, and day/night.
+- **Optional rules** from the Totem page: poison per player, and the half-life paying limit.
+- **Other tools:** a random first-player spin, dice (d4–d20) and a coin, full history with undo
+  (Ctrl/Cmd+Z works too), and a summary of the Totem rules.
+- **Phone handling:** keeps the screen awake, vibrates on taps (Android), and blocks zoom,
+  pull-to-refresh and long-press menus. Respects notches and safe areas. Saves after every change.
+
+## Run it locally
+
+No build step and no dependencies.
+
+```bash
+npm start            # serves http://localhost:4173 (python3 -m http.server)
+npm test             # rules engine tests (node --test)
+```
+
+To try it on your phone on the same Wi-Fi, run `python3 -m http.server 4173` and open
+`http://<your-computer's-IP>:4173`. Install and offline mode need HTTPS, so test those on the
+deployed copy.
+
+## Deploy
+
+It is a static site, so any static host works. With GitHub Pages:
+
+1. Create a repository and push this folder to it.
+2. In the repository, go to Settings → Pages → Build and deployment and choose
+   **Deploy from a branch**, branch `main`, folder `/ (root)`.
+3. Open `https://<user>.github.io/<repo>/` on each device.
+
+Netlify, Vercel or Cloudflare Pages also work: drag and drop the folder, or point them at the repo
+with no build command.
+
+When you ship changes, bump `VERSION` in `sw.js` so installed copies clear their old cache.
+
+## Install on devices
+
+- **iPhone / iPad:** open the site in Safari, tap Share, then Add to Home Screen.
+- **Android:** open it in Chrome and choose Install app, or use Settings → Install in the app.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `index.html` | Page shell and PWA meta tags |
+| `app.js` | UI: board layout, gestures, helpers, sheets, persistence |
+| `rules.js` | Pure Totem rules engine and table layout maths (tested) |
+| `app.css` | Styles |
+| `sw.js` | Offline cache (network first, cache fallback) |
+| `manifest.webmanifest`, `icons/` | Home-screen install |
+| `tests/rules.test.js` | Rules and layout tests |
+
+Unofficial fan content, not affiliated with Wizards of the Coast.
