@@ -1,4 +1,5 @@
 import * as R from './rules.js';
+import { VERSION } from './version.js';
 
 /* ---------- icons ---------- */
 const P = {
@@ -34,6 +35,7 @@ const PREFS0 = { layout: 'table', haptics: true, wake: true, hint: true };
 let S = null, prefs = { ...PREFS0 }, undo = [], burst = null, geo = null, endShown = null;
 const pending = new Map(), deltas = new Map(), holds = new Map();
 const els = { panels: [], seats: [], hub: null };
+const END = { w: 112, h: 38, gap: 8 }; // End turn button size (px) for the board layout
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const signed = d => (d > 0 ? '+' : d < 0 ? '−' : '±') + Math.abs(d);
@@ -44,10 +46,8 @@ const stage = $('#stage');
 const rnd = n => (crypto.getRandomValues(new Uint32Array(1))[0] % n) + 1;
 const snap90 = r => ((Math.round(r / 90) * 90) % 360 + 360) % 360;
 
-function persist() {
-  clearTimeout(persist.t);
-  persist.t = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify({ S, prefs, undo: undo.slice(-40) })); } catch { /* storage off */ } }, 200);
-}
+function save() { clearTimeout(persist.t); try { localStorage.setItem(KEY, JSON.stringify({ S, prefs, undo: undo.slice(-40) })); } catch { /* storage off */ } }
+function persist() { clearTimeout(persist.t); persist.t = setTimeout(save, 200); }
 function restore() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
 
 /* ---------- actions, undo, log ---------- */
@@ -63,7 +63,7 @@ function act(text, fn) {
 }
 const passTurn = () => {
   act(() => `Round ${S.turn.round}: ${pl(S.turn.active).name}’s turn`, () => R.nextTurn(S));
-  toast(`${pl(S.turn.active).name}’s turn`);
+  toast(`${pl(S.turn.active).name}’s turn`, { label: 'Undo', fn: doUndo }, 3500);
 };
 
 // Rapid taps on one counter merge into one history line and one undo step.
@@ -172,19 +172,64 @@ function build() {
     const nx = s.side === 'left' ? 1 : s.side === 'right' ? -1 : 0, ny = s.side === 'top' ? 1 : s.side === 'bottom' ? -1 : 0;
     const cx = s.x + nx * inset, cy = s.y + ny * inset;
     const seg = along ? { x1: cx - w / 2, y1: cy, x2: cx + w / 2, y2: cy } : { x1: cx, y1: cy - w / 2, x2: cx, y2: cy + w / 2 };
-    return { p, r, cx, cy, maxW, th, ...seg };
+    // Room for the End turn button, which sits beside the tag along the screen edge, on the
+    // player's right (dir 1) or left (dir -1). Upright tags on a side edge are horizontal, so
+    // there it goes below or above them. Every seat keeps this room so the stones don't move
+    // when the turn passes.
+    const below = up && !horizSide, a = (r * Math.PI) / 180;
+    const ux = below ? 0 : Math.cos(a), uy = below ? 1 : Math.sin(a);
+    // The button's footprint for a width ew, on side dir.
+    const endAt = (dir, ew) => {
+      const off = below ? th / 2 + END.gap + END.h / 2 : w / 2 + END.gap + ew / 2;
+      const ex = cx + dir * ux * off, ey = cy + dir * uy * off, bx = (Math.cos(a) * ew) / 2, by = (Math.sin(a) * ew) / 2;
+      return { x1: ex - bx, y1: ey - by, x2: ex + bx, y2: ey + by, th: END.h };
+    };
+    return { p, r, cx, cy, maxW, th, ux, uy, below, endAt, dir: 1, ...seg };
   });
-  // The hub goes where panels meet: the centre, or the grid junction that leaves the stones most room.
+  const rate = (hb, obst) => {
+    const ds = geo.cells.map(c => fitDisc(c, hb, obst));
+    return { ds, min: Math.min(...ds.map(d => d.D)), score: 3 * Math.min(...ds.map(d => d.D)) + ds.reduce((s, d) => s + d.D, 0) / n };
+  };
+  // The hub goes where panels meet: the centre, or the grid junction that leaves the stones most
+  // room. For each spot, each End turn button flips to the tag's other side if that helps.
   const cands = [{ x: W / 2, y: H / 2 }];
   for (const c of geo.cells) for (const [x, y] of [[c.x + c.w, c.y + c.h], [c.x, c.y + c.h], [c.x + c.w, c.y]]) {
     if (x > 1 && x < W - 1 && y > 1 && y < H - 1 && !cands.some(q => Math.abs(q.x - x) < 1 && Math.abs(q.y - y) < 1)) cands.push({ x, y });
   }
-  let fit = null;
-  for (const q of cands) {
-    const hb = { ...q, r: 36 }, ds = geo.cells.map(c => fitDisc(c, hb, tags));
-    const score = 3 * Math.min(...ds.map(d => d.D)) + ds.reduce((a, d) => a + d.D, 0) / n - 0.05 * Math.hypot(q.x - W / 2, q.y - H / 2);
-    if (!fit || score > fit.score) fit = { hub: hb, ds, score };
-  }
+  // Screen box of a tag or button footprint (a segment with thickness th).
+  const box = s => {
+    const flat = Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1), h = s.th / 2;
+    return flat ? [Math.min(s.x1, s.x2), s.y1 - h, Math.max(s.x1, s.x2), s.y1 + h] : [s.x1 - h, Math.min(s.y1, s.y2), s.x1 + h, Math.max(s.y1, s.y2)];
+  };
+  const hit = (a, b, m) => a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] + m && b[1] < a[3] + m;
+  const tagBoxes = tags.map(box);
+  // A button spot must stay on screen and clear of every other seat tag.
+  const fits = (k, e) => { const b = box(e); return b[0] >= 2 && b[1] >= 2 && b[2] <= W - 2 && b[3] <= H - 2 && tagBoxes.every((tb, j) => j === k || !hit(b, tb, 4)); };
+  const search = (ew, force) => {
+    const ok = tags.map((t, k) => ({ 1: force || fits(k, t.endAt(1, ew)), '-1': force || fits(k, t.endAt(-1, ew)) }));
+    if (ok.some(o => !o[1] && !o[-1])) return null;
+    const obstOf = () => [...tags, ...tags.map(t => t.endAt(t.dir, ew))];
+    let best = null;
+    for (const q of cands) {
+      const hb = { ...q, r: 36 };
+      tags.forEach((t, k) => { t.dir = ok[k][1] ? 1 : -1; });
+      let cur = rate(hb, obstOf());
+      for (let pass = 0; pass < 2; pass++) tags.forEach((t, k) => {
+        if (!ok[k][-t.dir]) return;
+        t.dir = -t.dir;
+        const s = rate(hb, obstOf());
+        if (s.score > cur.score + 0.5) cur = s; else t.dir = -t.dir;
+      });
+      const score = cur.score - 0.05 * Math.hypot(q.x - W / 2, q.y - H / 2);
+      if (!best || score > best.score) best = { hub: hb, ds: cur.ds, min: cur.min, score, dirs: tags.map(t => t.dir), ew };
+    }
+    return best;
+  };
+  // Use the labelled button unless it would shrink the stones; then use the round arrow-only one.
+  let fit = search(END.w);
+  const small = search(END.h) || search(END.h, true);
+  if (!fit || fit.min < 0.96 * small.min) fit = small;
+  tags.forEach((t, k) => { t.dir = fit.dirs[k]; });
   const hub = fit.hub;
   stage.textContent = '';
   els.panels = S.totems.map((t, k) => {
@@ -216,6 +261,14 @@ function build() {
     stage.append(b);
     return b;
   });
+  els.tags = tags;
+  const et = document.createElement('button');
+  et.className = fit.ew < END.w ? 'endturn round' : 'endturn';
+  et.hidden = true;
+  et.innerHTML = `<span>End turn</span>${ic('next')}`;
+  et.addEventListener('click', () => { if (S.turn.active && !S.over) { dismissCoach(); passTurn(); } });
+  stage.append(et);
+  els.end = et;
   const h = document.createElement('button');
   h.className = 'hub';
   h.setAttribute('aria-label', 'Menu: attacks, life changes, dice, new game, rules');
@@ -228,11 +281,27 @@ function build() {
     const c = document.createElement('div');
     c.className = 'coach';
     c.style.cssText = `left:${hub.x}px;top:${hub.y + 48}px`;
-    c.innerHTML = 'Tap the left of a stone for −1, the right for +1. Hold for 10.<br>The centre stone has attacks, dice, setup and rules. <b>Got it</b>';
+    c.innerHTML = 'Tap the left of a stone for −1, the right for +1. Hold for 10.<br>The gold button by a player’s name ends their turn. The centre stone has attacks, dice, setup and rules. <b>Got it</b>';
     c.addEventListener('click', dismissCoach);
     stage.append(c);
   }
   update();
+}
+// The End turn button follows the active player's seat tag.
+function placeEnd() {
+  const et = els.end;
+  if (!et) return;
+  const k = S.turn.active && !S.over ? S.players.findIndex(p => p.id === S.turn.active) : -1;
+  const tg = els.tags?.[k], b = els.seats[k];
+  if (!tg || !b) { et.hidden = true; return; }
+  et.hidden = false;
+  et.setAttribute('aria-label', `End ${S.players[k].name}’s turn`);
+  const W = stage.clientWidth, H = stage.clientHeight, ew = et.offsetWidth || END.w, eh = et.offsetHeight || END.h;
+  const off = tg.below ? tg.th / 2 + END.gap + eh / 2 : (b.offsetWidth || 120) / 2 + END.gap + ew / 2;
+  const side = Math.round(tg.r / 90) % 2 !== 0; // turned 90°: its width runs down the screen
+  const hx = (side ? eh : ew) / 2 + 4, hy = (side ? ew : eh) / 2 + 4;
+  const x = Math.min(W - hx, Math.max(hx, tg.cx + tg.dir * tg.ux * off)), y = Math.min(H - hy, Math.max(hy, tg.cy + tg.dir * tg.uy * off));
+  et.style.cssText = `left:${x}px;top:${y}px;--r:${tg.r}deg;--c:${S.players[k].color}`;
 }
 function dismissCoach() { if (!prefs.hint) return; prefs.hint = false; persist(); $('.coach')?.remove(); }
 
@@ -264,9 +333,13 @@ function update() {
     b.setAttribute('aria-label', `${p.name}${p.out ? ', out' : ''}${S.turn.active === p.id ? ', their turn' : ''}. Open player`);
   });
   const ring = ringSVG(S.players.map(p => ({ color: p.color, out: !!p.out })), S.totems.map(t => !!t.fallen), 52);
-  const extra = (S.turn.active ? `<span class="rd">R${S.turn.round}</span>` : '') + (S.day ? `<span class="dn">${ic(S.day === 'day' ? 'sun' : 'moon')}</span>` : '');
+  const extra = (S.turn.active ? `<span class="rd">R${S.turn.round}</span>` : '') + (S.day ? `<span class="dn">${ic(S.day === 'day' ? 'sun' : 'moon')}</span>` : '') + (updateReady ? '<span class="up"></span>' : '');
   const hh = ring + extra;
-  if (els.hub._h !== hh) { els.hub.innerHTML = hh; els.hub._h = hh; }
+  if (els.hub._h !== hh) {
+    els.hub.innerHTML = hh; els.hub._h = hh;
+    els.hub.setAttribute('aria-label', `Menu: attacks, life changes, dice, new game, rules${updateReady ? '. New version ready' : ''}`);
+  }
+  placeEnd();
 }
 
 function updateTotem(t, el = els.panels[S.totems.indexOf(t)]) {
@@ -409,7 +482,7 @@ function openMenu() {
       const act0 = S.turn.active && pl(S.turn.active);
       const tile = (a, i, t, s) => `<button class="tile" data-a="${a}">${ic(i)}<span><b>${t}</b><small>${s}</small></span></button>`;
       const last = S.log.find(e => e.text);
-      el.innerHTML = `${act0 ? `<div class="turnbar" style="--c:${act0.color}"><div><small>Round ${S.turn.round}</small><b>${esc(act0.name)}’s turn${act0.out ? ' (out)' : ''}</b></div><button class="btn pri" data-a="next">End turn ${ic('next')}</button></div>` : `<button class="btn wide" data-a="first">${ic('dice')} Pick who goes first</button>`}
+      el.innerHTML = `${updateBar()}${act0 ? `<div class="turnbar" style="--c:${act0.color}"><div><small>Round ${S.turn.round}</small><b>${esc(act0.name)}’s turn${act0.out ? ' (out)' : ''}</b></div><button class="btn pri" data-a="next">End turn ${ic('next')}</button></div>` : `<button class="btn wide" data-a="first">${ic('dice')} Pick who goes first</button>`}
         <div class="tiles">
           ${tile('attack', 'swords', 'Attack', 'Combat damage to a pair')}
           ${tile('life', 'heart', 'Life &amp; damage', 'Burn, drain, gain, pay')}
@@ -424,6 +497,7 @@ function openMenu() {
       tapAction(el, {
         next: () => { closeSheet(); passTurn(); },
         first: () => { closeSheet(); spin(); },
+        upd: () => { closeSheet(); applyUpdate(); },
         attack: () => openAttack(), life: () => openLife(), dice: () => openDice(), history: () => openHistory(),
         setup: () => openSetup(), rules: () => openRules(), settings: () => openSettings(),
         day: () => { const nx = S.day === null ? 'day' : S.day === 'day' ? 'night' : null; act(nx ? `It became ${nx}` : 'Day and night cleared', () => { S.day = nx; }); },
@@ -817,6 +891,7 @@ function openSettings() {
         <p class="note">${wakeNote}</p>
         ${fsOk ? `<button class="btn wide" data-a="fs">${ic('expand')} ${document.fullscreenElement || document.webkitFullscreenElement ? 'Leave full screen' : 'Full screen'}</button>` : ''}
         <div class="fd"><div class="fl">Install</div>${install}</div>
+        <div class="fd"><div class="fl">Version</div>${updateBar()}<div class="vrow"><span>Totem Tracker ${esc(VERSION)}</span>${canUpdate ? '<button class="btn sm" data-a="chk">Check for updates</button>' : ''}</div></div>
         <div class="fd"><div class="fl">Data</div><button class="btn wide danger" data-a="wipe">Erase this device’s saved game</button><p class="note">The game saves on this device after every change, so a refresh or a closed tab loses nothing.</p></div>`;
       tapAction(el, {
         pick: (g, v) => { prefs.layout = v; persist(); build(); sh.rot = hubRot(); sh.place(); sh.refresh(); },
@@ -829,6 +904,8 @@ function openSettings() {
           setTimeout(() => sh.refresh(), 300);
         },
         install: async () => { try { installEvt.prompt(); await installEvt.userChoice; } catch { /* dismissed */ } installEvt = null; sh.refresh(); },
+        chk: () => checkUpdate(true),
+        upd: () => { closeSheet(); applyUpdate(); },
         wipe: (v, b) => {
           if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Tap again to erase'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Erase this device’s saved game'; } }, 3000); return; }
           try { localStorage.removeItem(KEY); } catch { /* ignore */ }
@@ -860,14 +937,44 @@ function showEnd() {
 }
 
 /* ---------- toast ---------- */
-function toast(msg, action) {
+function toast(msg, action, ms) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="btn sm">${esc(action.label)}</button>` : ''}`;
   t.classList.add('on');
   if (action) t.querySelector('button').onclick = () => { t.classList.remove('on'); action.fn(); };
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('on'), action ? 7000 : 2200);
+  toast.t = setTimeout(() => t.classList.remove('on'), ms || (action ? 7000 : 2200));
 }
+
+/* ---------- updates ---------- */
+// Installed copies ask the live site for version.js now and then. When it differs from the
+// version this page booted with, they offer a reload. Turn and life data survive it.
+const canUpdate = (() => { try { return 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !window.claude; } catch { return false; } })();
+let updateReady = null, updateTold = null, lastCheck = 0;
+async function checkUpdate(manual) {
+  if (!canUpdate) return;
+  lastCheck = Date.now();
+  let live = null;
+  try {
+    const r = await fetch('version.js', { cache: 'no-store' });
+    live = r.ok ? (await r.text()).match(/VERSION\s*=\s*['"]([^'"]+)['"]/)?.[1] : null;
+  } catch { /* offline */ }
+  if (!live) { if (manual) toast('Couldn’t reach the site. Check the connection.'); return; }
+  if (live === VERSION) { if (manual) toast(`You have the latest version (${VERSION})`); return; }
+  updateReady = live;
+  update(); sheet?.refresh();
+  if (updateTold !== live || manual) { updateTold = live; toast(`New version ${live} is ready`, { label: 'Update', fn: applyUpdate }, 12000); }
+}
+async function applyUpdate() {
+  // Finish anything in flight, save now, refresh the offline copy, then reload into the new version.
+  if (pending.size) { pending.forEach(clearTimeout); pending.clear(); settle(); }
+  endBurst(); save();
+  toast('Updating…');
+  const files = ['index.html', 'app.js', 'rules.js', 'version.js', 'app.css', 'manifest.webmanifest'];
+  await Promise.race([Promise.allSettled(files.map(f => fetch(f, { cache: 'no-cache' }))), new Promise(r => setTimeout(r, 5000))]);
+  location.reload();
+}
+const updateBar = () => (updateReady ? `<div class="upbar"><span>New version ${esc(updateReady)} is ready</span><button class="btn pri sm" data-a="upd">Update</button></div>` : '');
 
 /* ---------- boot ---------- */
 function start(data) {
@@ -880,11 +987,17 @@ function start(data) {
   new ResizeObserver(() => { clearTimeout(start.r); start.r = setTimeout(() => { build(); sheet?.place(); }, 80); }).observe(stage);
   addEventListener('resize', () => sheet?.place());
   window.claude?.hot?.snapshot?.(() => ({ S, prefs, undo: undo.slice(-20) }));
+  document.fonts?.ready.then(() => update()); // seat tags change width once the fonts arrive
+  if (canUpdate) {
+    setTimeout(checkUpdate, 8000);
+    setInterval(() => { if (document.visibilityState === 'visible') checkUpdate(); }, 30 * 60000);
+    addEventListener('online', () => checkUpdate());
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') wake();
-  else { holds.forEach(h => clearTimeout(h.timer)); holds.clear(); }
+  if (document.visibilityState === 'visible') { wake(); if (canUpdate && Date.now() - lastCheck > 5 * 60000) checkUpdate(); }
+  else { holds.forEach(h => clearTimeout(h.timer)); holds.clear(); save(); }
 });
 document.addEventListener('pointerdown', () => { if (prefs.wake && wakeState !== 'on') wake(); }, { passive: true });
 document.addEventListener('gesturestart', e => e.preventDefault());

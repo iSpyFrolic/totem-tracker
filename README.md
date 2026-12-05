@@ -27,6 +27,9 @@ iPad and in Chrome on Android, installs to the home screen, and works offline.
   takes both players out. Simultaneous falls can end in a draw. A player who loses another way
   (decking, conceding) leaves their totems in play, each held by one player. The last player
   standing wins.
+- **Turns.** A gold End turn button sits by the active player's name, facing them, and moves round
+  the table as the turn passes. The toast after each pass has Undo. On crowded boards it shrinks to
+  an arrow so the stones keep their size.
 - **Per-player tracking.** Commander tax (partners included), monarch, initiative, turn and round
   tracker, and day/night.
 - **Optional rules** from the Totem page: poison per player, and the half-life paying limit.
@@ -57,7 +60,16 @@ It is a static site, so any static host works. This repository deploys with GitH
 Netlify, Vercel or Cloudflare Pages also work: drag and drop the folder, or point them at the repo
 with no build command.
 
-When you ship changes, bump `VERSION` in `sw.js` so installed copies clear their old cache.
+### Shipping an update
+
+1. Bump `VERSION` in `version.js` (for example `1.1.0` → `1.2.0`).
+2. Push to `main`.
+
+Installed copies check the live `version.js` a few seconds after opening, every 30 minutes, and
+when the app comes back to the screen (at most every 5 minutes). When it differs, they show "New version ready" with an
+Update button (also in the centre menu and in Settings → Version). Updating keeps the game in
+progress. Copies that are closed and reopened load the new version anyway. `sw.js` doesn't need to
+change for a release.
 
 ## Install on devices
 
@@ -72,8 +84,10 @@ When you ship changes, bump `VERSION` in `sw.js` so installed copies clear their
 | `app.js` | UI: board layout, gestures, helpers, sheets, persistence |
 | `rules.js` | Pure Totem rules engine and table layout maths (tested) |
 | `app.css` | Styles |
+| `version.js` | Release number; installed copies compare it with the live site |
 | `sw.js` | Offline cache (network first, cache fallback) |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
 | `tests/rules.test.js` | Rules and layout tests |
+| `tests/release.test.js` | Version format, and every app file is cached for offline use |
 
 Unofficial fan content, not affiliated with Wizards of the Coast.
