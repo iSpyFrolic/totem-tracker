@@ -60,6 +60,19 @@ It is a static site, so any static host works. This repository deploys with GitH
 Netlify, Vercel or Cloudflare Pages also work: drag and drop the folder, or point them at the repo
 with no build command.
 
+### Docker
+
+The `Dockerfile` serves the same files behind nginx on port 8080, so the app can run on any Docker
+host if it ever leaves GitHub Pages. Every push to `main` publishes
+`ghcr.io/ispyfrolic/totem-tracker:latest`.
+
+```bash
+docker build -t totem . && docker run -p 8080:8080 totem   # http://localhost:8080
+```
+
+Install and offline mode still need HTTPS (or `localhost`), so put a proxy with a certificate in
+front of it for real use.
+
 ### Shipping an update
 
 1. Bump `VERSION` in `version.js` (for example `1.1.0` → `1.2.0`).
@@ -88,6 +101,8 @@ change for a release.
 | `sw.js` | Offline cache (network first, cache fallback) |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
 | `tests/rules.test.js` | Rules and layout tests |
-| `tests/release.test.js` | Version format, and every app file is cached for offline use |
+| `tests/release.test.js` | Version format, and every app file is cached for offline use and copied into the Docker image |
+| `Dockerfile`, `docker/nginx.conf` | Container image (nginx) for hosts other than GitHub Pages |
+| `.github/workflows/` | CI (tests, image build and smoke check) and image publishing |
 
 Unofficial fan content, not affiliated with Wizards of the Coast.

@@ -15,3 +15,9 @@ test('the service worker saves every app file for offline use', () => {
   const files = readdirSync(root).filter(f => /\.(html|js|css|webmanifest)$/.test(f) && f !== 'sw.js' && !f.startsWith('.'));
   for (const f of files) assert.ok(shell.includes(f), `${f} is missing from SHELL in sw.js`);
 });
+
+test('the Docker image copies every app file', () => {
+  const docker = readFileSync(new URL('Dockerfile', root), 'utf8');
+  const files = readdirSync(root).filter(f => /\.(html|js|css|webmanifest)$/.test(f) && !f.startsWith('.'));
+  for (const f of files) assert.match(docker, new RegExp(`COPY [^\\n]*\\b${f.replace('.', '\\.')}\\b`), `${f} is missing from the COPY line in Dockerfile`);
+});

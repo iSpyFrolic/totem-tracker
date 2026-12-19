@@ -1,0 +1,10 @@
+*
+!index.html
+!app.css
+!app.js
+!rules.js
+!version.js
+!sw.js
+!manifest.webmanifest
+!icons/
+!docker/
