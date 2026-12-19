@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Proves the app still runs as a container, so it can move off GitHub Pages at any time
+      - run: docker build -t totem .
+      - name: Start the container and check every app file is served
+        run: |
+          docker run -d --name totem -p 8080:8080 totem
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080$1")
+            echo "$1 -> $code (want $2)"
+            [ "$code" = "$2" ]
+          }
+          ok=0
+          for f in / index.html app.css app.js rules.js version.js sw.js manifest.webmanifest \
+                   icons/icon.svg icons/icon-192.png icons/icon-512.png icons/apple-touch-icon.png icons/icon-maskable-512.png; do
+            check "/${f#/}" 200 || ok=1
+          done
+          check /does-not-exist 404 || ok=1
+          check /package.json 404 || ok=1
+          curl -sI http://127.0.0.1:8080/manifest.webmanifest | grep -qi 'content-type: application/manifest+json' || { echo "manifest has the wrong type"; ok=1; }
+          curl -sI http://127.0.0.1:8080/app.js | grep -qi 'content-type: application/javascript' || { echo "app.js has the wrong type"; ok=1; }
+          curl -sI http://127.0.0.1:8080/version.js | grep -qi 'cache-control: no-cache' || { echo "version.js is cacheable"; ok=1; }
+          docker logs totem
+          exit $ok
